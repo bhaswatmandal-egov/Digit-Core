@@ -8,8 +8,12 @@
 -- a full Seq Scan, holding a DB connection for its duration. Under campaign-scale concurrent search
 -- load this exhausts the Hikari pool (CannotGetJdbcConnectionException).
 --
--- Validated on a 50k-row hierarchy (PostgreSQL 16): the GIN index turns the plan from Seq Scan
--- (~18-20 ms, scans all rows) into a Bitmap Index Scan (~1.5 ms); ~63x faster under sustained load.
+-- Validated on a 50k-row hierarchy (PostgreSQL 16): the GIN index turns the plan from a full
+-- Seq Scan (~20 ms, scans all rows) into a Bitmap Index Scan (~2 ms). Measured with pgbench
+-- (randomized subtree anchor, 1-48 concurrent clients on a 12-core box): ~10x higher search
+-- throughput and ~10x lower latency under sustained concurrent load (at 48 clients, mean latency
+-- ~498 ms -> ~51 ms; ~96 -> ~950 tps). The index removes only the scan cost; both plans still sort
+-- and fetch the matched subtree rows, so the end-to-end gain is ~10x rather than the scan-node ratio.
 --
 -- 1) GIN index on the materialized-path token array -> serves the && overlap above.
 -- 2) (tenantid, parent) -> serves the parent = ? and parent IS NULL (root) search branches.
