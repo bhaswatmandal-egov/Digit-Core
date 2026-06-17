@@ -121,22 +121,46 @@ public class BoundaryRelationshipService {
             }
         }
 
-        // Persist all validated records synchronously and atomically. Business failures have already
-        // been isolated per-record above; if the committed write itself fails (a database error),
-        // nothing was committed, so the whole validated batch is reported as failed.
+        // Persist the validated records. Business failures were already isolated per-record above.
+        // Fast path: one atomic batch insert. If that aborts, classify:
+        //  - transient (deadlock / serialization / lost connection): the DB was unavailable for the
+        //    whole transaction, so no row could have been inserted anyway -> report the whole batch
+        //    retryable and let the consumer re-attempt the entire job.
+        //  - otherwise it is a row-level error (a constraint/data problem a single record carried that
+        //    validation didn't catch). Fall back to inserting each record in its OWN transaction, so a
+        //    single un-insertable row no longer fails the rest: the good rows commit and only the
+        //    offending row(s) are reported per-record.
         List<BoundaryRelation> successfulRelationships = validatedRelationships;
         if (!CollectionUtils.isEmpty(validatedRelationships)) {
             try {
                 boundaryRelationshipRepository.createBulk(validatedRelationships);
             } catch (TransientDataAccessException | RecoverableDataAccessException e) {
-                // Transient DB failure (deadlock, lock/serialization timeout, connection blip): the
-                // atomic batch rolled back so nothing was committed. Report retryable so the caller
-                // (Kafka consumer) re-attempts rather than treating it as a permanent failure.
                 successfulRelationships = new ArrayList<>();
                 markPersistFailure(validatedRelationships, failedRelationships, ErrorCodes.BULK_RELATIONSHIP_PERSIST_TRANSIENT_CODE, withCause(ErrorCodes.BULK_RELATIONSHIP_PERSIST_TRANSIENT_MSG, e));
             } catch (Exception e) {
+                // Row-level fallback: isolate per record so one bad row doesn't sink the batch.
                 successfulRelationships = new ArrayList<>();
-                markPersistFailure(validatedRelationships, failedRelationships, ErrorCodes.BULK_RELATIONSHIP_PERSIST_FAILED_CODE, withCause(ErrorCodes.BULK_RELATIONSHIP_PERSIST_FAILED_MSG, e));
+                for (BoundaryRelation relationship : validatedRelationships) {
+                    try {
+                        boundaryRelationshipRepository.createOne(relationship);
+                        successfulRelationships.add(relationship);
+                    } catch (TransientDataAccessException | RecoverableDataAccessException te) {
+                        // Transient while isolating this row -> retryable. The consumer redelivers the
+                        // job; rows already committed in this fallback are idempotent no-ops on retry.
+                        failedRelationships.add(FailedBoundaryRelationship.builder()
+                                .boundaryRelationship(relationship)
+                                .errorCode(ErrorCodes.BULK_RELATIONSHIP_PERSIST_TRANSIENT_CODE)
+                                .errorMessage(withCause(ErrorCodes.BULK_RELATIONSHIP_PERSIST_TRANSIENT_MSG, te))
+                                .build());
+                    } catch (Exception ce) {
+                        // This specific row genuinely cannot be persisted -> permanent, for this record only.
+                        failedRelationships.add(FailedBoundaryRelationship.builder()
+                                .boundaryRelationship(relationship)
+                                .errorCode(ErrorCodes.BULK_RELATIONSHIP_PERSIST_FAILED_CODE)
+                                .errorMessage(withCause(ErrorCodes.BULK_RELATIONSHIP_PERSIST_FAILED_MSG, ce))
+                                .build());
+                    }
+                }
             }
         }
 

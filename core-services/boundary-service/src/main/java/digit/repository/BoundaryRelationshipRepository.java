@@ -20,6 +20,17 @@ public interface BoundaryRelationshipRepository {
      */
     public void createBulk(List<BoundaryRelation> boundaryRelationships);
 
+    /**
+     * Synchronously persists a single boundary relationship in its own transaction. Used as the
+     * per-record fallback when an atomic {@link #createBulk} aborts on a row-level error: persisting
+     * each row independently lets the good rows commit and isolates only the offending row(s), so one
+     * un-insertable record no longer fails the rest of the batch. Throws if this row cannot be
+     * committed.
+     *
+     * @param boundaryRelationship a validated and enriched relationship to persist
+     */
+    public void createOne(BoundaryRelation boundaryRelationship);
+
     public void update(BoundaryRelationshipRequestDTO boundaryRelationshipRequest);
 
     public List<BoundaryRelationshipDTO> search(BoundaryRelationshipSearchCriteria boundaryRelationshipSearchCriteria);

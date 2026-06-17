@@ -97,6 +97,31 @@ public class BoundaryRelationshipRepositoryImpl implements BoundaryRelationshipR
     }
 
     /**
+     * Persists a single relationship in its own transaction — the per-record fallback used when an
+     * atomic {@link #createBulk} aborts on a row-level error. Reuses the same idempotent
+     * INSERT ... ON CONFLICT DO NOTHING, so a row that already exists is a no-op rather than an error.
+     *
+     * @param boundaryRelationship a validated and enriched relationship to persist
+     */
+    @Override
+    @Transactional
+    public void createOne(BoundaryRelation boundaryRelationship) {
+        AuditDetails auditDetails = boundaryRelationship.getAuditDetails();
+        jdbcTemplate.update(boundaryRelationshipQueryBuilder.getBoundaryRelationshipBulkInsertQuery(),
+                boundaryRelationship.getId(),
+                boundaryRelationship.getTenantId(),
+                boundaryRelationship.getCode(),
+                boundaryRelationship.getHierarchyType(),
+                boundaryRelationship.getBoundaryType(),
+                boundaryRelationship.getParent(),
+                boundaryRelationship.getAncestralMaterializedPath(),
+                auditDetails.getCreatedTime(),
+                auditDetails.getCreatedBy(),
+                auditDetails.getLastModifiedTime(),
+                auditDetails.getLastModifiedBy());
+    }
+
+    /**
      * This method implements boundary relationship interface's update method. In this implementation
      * it pushes the request to kafka for persister to pick it up and perform update.
      * @param boundaryRelationshipRequestDTO
