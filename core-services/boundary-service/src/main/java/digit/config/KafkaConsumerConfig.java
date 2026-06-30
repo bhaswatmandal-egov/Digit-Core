@@ -1,6 +1,7 @@
 package digit.config;
 
 import digit.kafka.Producer;
+import digit.kafka.TransientRelationshipException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.kafka.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
@@ -63,6 +64,8 @@ public class KafkaConsumerConfig {
         // Non-blocking backoff: pause the partition between attempts (keeps the consumer polling).
         BackOffHandler backOffHandler = new ContainerPausingBackOffHandler(new ListenerContainerPauseService(registry, kafkaBackOffScheduler));
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, new FixedBackOff(RETRY_INTERVAL_MS, MAX_RETRY_ATTEMPTS), backOffHandler);
+        handler.defaultFalse();
+        handler.addRetryableExceptions(TransientRelationshipException.class);
         handler.setCommitRecovered(true);
         return handler;
     }
